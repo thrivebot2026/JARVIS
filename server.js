@@ -2,6 +2,8 @@ const express = require('express');
 const cors = require('cors');
 const si = require('systeminformation');
 const ytSearch = require('yt-search');
+const fs = require('fs');
+const path = require('path');
 require('dotenv').config();
 
 process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
@@ -675,7 +677,11 @@ app.get('/api/market', async (req, res) => {
     let results = {};
     for (const sym of symbols) {
         try {
-            const yfRes = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${sym}?interval=1d`);
+            const yfRes = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${sym}?interval=1d`, {
+                headers: {
+                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
+                }
+            });
             const data = await yfRes.json();
             if (data && data.chart && data.chart.result && data.chart.result.length > 0) {
                 const meta = data.chart.result[0].meta;
@@ -720,6 +726,319 @@ app.get('/api/godseye', async (req, res) => {
         }
     }
     res.json({ feeds: feeds.filter(f => f !== '') });
+});
+
+// --- FLIGHT TRACKER API (ADS-B + Route Intelligence) ---
+const IATA_TO_ICAO = {
+    'AA': 'AAL', 'AC': 'ACA', 'AF': 'AFR', 'AI': 'AIC', 'AM': 'AMX', 'AR': 'ARG',
+    'AS': 'ASA', 'AT': 'RAM', 'AV': 'AVA', 'AY': 'FIN', 'AZ': 'ITY', 'B6': 'JBU',
+    'BA': 'BAW', 'BR': 'EVA', 'CA': 'CCA', 'CI': 'CAL', 'CM': 'CMP', 'CX': 'CPA',
+    'CZ': 'CSN', 'DL': 'DAL', 'EI': 'EIN', 'EK': 'UAE', 'ET': 'ETH', 'EY': 'ETD',
+    'F9': 'FFT', 'FI': 'ICE', 'FZ': 'FDB', 'G3': 'GLO', 'G4': 'AAY', 'GA': 'GIA',
+    'GF': 'GFA', 'HA': 'HAL', 'HU': 'CHH', 'IB': 'IBE', 'JL': 'JAL', 'JQ': 'JST',
+    'KE': 'KAL', 'KL': 'KLM', 'KQ': 'KQA', 'KU': 'KAC', 'LA': 'LAN', 'LH': 'DLH',
+    'LO': 'LOT', 'LX': 'SWR', 'LY': 'ELY', 'ME': 'MEA', 'MH': 'MAS', 'MS': 'MSR',
+    'MU': 'CES', 'NH': 'ANA', 'NK': 'NKS', 'NZ': 'ANZ', 'OS': 'AUA', 'OZ': 'AAR',
+    'PG': 'BKP', 'PR': 'PAL', 'QF': 'QFA', 'QR': 'QTR', 'RJ': 'RJA', 'SA': 'SAA',
+    'SK': 'SAS', 'SN': 'BEL', 'SQ': 'SIA', 'SU': 'AFL', 'SV': 'SVA', 'SY': 'SCX',
+    'TG': 'THA', 'TK': 'THY', 'TP': 'TAP', 'UA': 'UAL', 'UK': 'VTI', 'UL': 'ALK',
+    'VN': 'HVN', 'VS': 'VIR', 'VX': 'VRD', 'WN': 'SWA', 'WS': 'WJA', 'WY': 'OMA',
+    '6E': 'IGO', 'SG': 'SEJ', 'IX': 'AXB', 'QP': 'AKJ', 'U2': 'EZY', 'FR': 'RYR',
+    'W6': 'WZZ', 'DY': 'NOZ', 'VY': 'VLG', 'EW': 'EWG', 'TR': 'TGW', 'AK': 'AXM',
+    'FD': 'AIQ', '5X': 'UPS', 'FX': 'FDX'
+};
+
+function haversineMiles(lat1, lon1, lat2, lon2) {
+    const R = 3958.8; // Earth radius in miles
+    const toRad = d => (d * Math.PI) / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLon = toRad(lon2 - lon1);
+    const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function normalizeFlightCandidates(rawInput) {
+    const clean = rawInput.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const candidates = new Set();
+    if (!clean) return [];
+
+    // Try IATA 2-char prefix (e.g., UA100, 6E204, B6123)
+    const iataMatch = clean.match(/^([A-Z0-9]{2})(\d+[A-Z]?)$/);
+    if (iataMatch) {
+        const [, prefix, num] = iataMatch;
+        if (IATA_TO_ICAO[prefix]) {
+            const strippedNum = num.replace(/^0+/, '') || num;
+            candidates.add(`${IATA_TO_ICAO[prefix]}${strippedNum}`);
+            candidates.add(`${IATA_TO_ICAO[prefix]}${num}`);
+        }
+    }
+
+    // Try direct string (e.g., UAL100, RCH2001)
+    candidates.add(clean);
+    const icaoMatch = clean.match(/^([A-Z]{3})(\d+[A-Z]?)$/);
+    if (icaoMatch) {
+        const [, prefix, num] = icaoMatch;
+        const strippedNum = num.replace(/^0+/, '') || num;
+        candidates.add(`${prefix}${strippedNum}`);
+    }
+
+    return Array.from(candidates);
+}
+
+app.get('/api/flight', async (req, res) => {
+    const rawNumber = (req.query.number || '').trim();
+    if (!rawNumber) {
+        return res.status(400).json({ error: 'Please provide a flight number (e.g. UA1, DL45, BA117).' });
+    }
+
+    const candidates = normalizeFlightCandidates(rawNumber);
+    if (candidates.length === 0) {
+        return res.status(400).json({ error: 'Invalid flight number format.' });
+    }
+
+    let flightRoute = null;
+    let liveAc = null;
+    let matchedCallsign = candidates[0];
+
+    try {
+        // Query route & live ADS-B data for candidate callsigns
+        for (const callsign of candidates) {
+            const [routeRes, adsbRes] = await Promise.allSettled([
+                fetch(`https://api.adsbdb.com/v0/callsign/${encodeURIComponent(callsign)}`, {
+                    headers: { 'User-Agent': 'JARVIS-FlightTracker/1.0' }
+                }),
+                fetch(`https://api.adsb.lol/v2/callsign/${encodeURIComponent(callsign)}`, {
+                    headers: { 'User-Agent': 'JARVIS-FlightTracker/1.0' }
+                })
+            ]);
+
+            if (!flightRoute && routeRes.status === 'fulfilled' && routeRes.value.ok) {
+                const routeData = await routeRes.value.json();
+                if (routeData?.response?.flightroute) {
+                    flightRoute = routeData.response.flightroute;
+                    matchedCallsign = flightRoute.callsign_icao || callsign;
+                }
+            }
+
+            if (!liveAc && adsbRes.status === 'fulfilled' && adsbRes.value.ok) {
+                const adsbData = await adsbRes.value.json();
+                if (Array.isArray(adsbData?.ac) && adsbData.ac.length > 0) {
+                    liveAc = adsbData.ac.find(a => a.lat != null && a.lon != null) || adsbData.ac[0];
+                    matchedCallsign = (liveAc.flight || callsign).trim();
+                }
+            }
+
+            if (flightRoute && liveAc) break;
+        }
+
+        // Fallback: if we have a live aircraft with a callsign, try fetching its route
+        if (!flightRoute && liveAc?.flight) {
+            const acCall = liveAc.flight.trim();
+            try {
+                const r = await fetch(`https://api.adsbdb.com/v0/callsign/${encodeURIComponent(acCall)}`);
+                if (r.ok) {
+                    const d = await r.json();
+                    if (d?.response?.flightroute) flightRoute = d.response.flightroute;
+                }
+            } catch (_) {}
+        }
+
+        if (!flightRoute && !liveAc) {
+            return res.status(404).json({
+                error: `No route or live radar data found for "${rawNumber.toUpperCase()}". Check the flight number or try the ICAO callsign (e.g. UAL1).`,
+                searched: candidates
+            });
+        }
+
+        // Fetch aircraft details & photo if we have Mode-S hex
+        let aircraftInfo = null;
+        if (liveAc?.hex) {
+            try {
+                const acRes = await fetch(`https://api.adsbdb.com/v0/aircraft/${encodeURIComponent(liveAc.hex)}`);
+                if (acRes.ok) {
+                    const acData = await acRes.json();
+                    if (acData?.response?.aircraft) {
+                        aircraftInfo = acData.response.aircraft;
+                    }
+                }
+            } catch (_) {}
+        }
+
+        // Determine flight status
+        let status = 'NOT CURRENTLY AIRBORNE';
+        if (liveAc) {
+            if (liveAc.emergency && liveAc.emergency !== 'none') {
+                status = `EMERGENCY (${liveAc.emergency.toUpperCase()})`;
+            } else if (liveAc.alt_baro === 'ground' || (typeof liveAc.alt_baro === 'number' && liveAc.alt_baro < 100 && (liveAc.gs || 0) < 60)) {
+                status = 'ON GROUND';
+            } else if (liveAc.baro_rate > 300) {
+                status = 'CLIMBING';
+            } else if (liveAc.baro_rate < -300) {
+                status = 'DESCENDING';
+            } else {
+                status = 'AIRBORNE';
+            }
+        }
+
+        // Distance & progress calculation
+        const origin = flightRoute?.origin || null;
+        const destination = flightRoute?.destination || null;
+        let metrics = null;
+
+        if (origin?.latitude != null && destination?.latitude != null) {
+            const totalMiles = haversineMiles(origin.latitude, origin.longitude, destination.latitude, destination.longitude);
+            metrics = {
+                totalMiles: Math.round(totalMiles),
+                totalKm: Math.round(totalMiles * 1.60934),
+                flownMiles: null,
+                remainingMiles: null,
+                progressPct: null,
+                etaMinutes: null
+            };
+
+            if (liveAc?.lat != null && liveAc?.lon != null) {
+                const flown = haversineMiles(origin.latitude, origin.longitude, liveAc.lat, liveAc.lon);
+                const remaining = haversineMiles(liveAc.lat, liveAc.lon, destination.latitude, destination.longitude);
+                const pct = totalMiles > 0 ? Math.max(0, Math.min(100, (flown / (flown + remaining)) * 100)) : 0;
+                const speedMph = liveAc.gs ? liveAc.gs * 1.15078 : 0;
+                metrics.flownMiles = Math.round(flown);
+                metrics.remainingMiles = Math.round(remaining);
+                metrics.progressPct = Number(pct.toFixed(1));
+                if (speedMph > 60) {
+                    metrics.etaMinutes = Math.round((remaining / speedMph) * 60);
+                }
+            }
+        }
+
+        const speedKts = liveAc?.gs != null ? Math.round(liveAc.gs) : null;
+        const altFeet = typeof liveAc?.alt_baro === 'number'
+            ? Math.round(liveAc.alt_baro)
+            : (liveAc?.alt_baro === 'ground' ? 0 : null);
+
+        res.json({
+            query: rawNumber.toUpperCase(),
+            callsign: flightRoute?.callsign_icao || matchedCallsign,
+            iata: flightRoute?.callsign_iata || rawNumber.toUpperCase().replace(/\s+/g, ''),
+            status,
+            airline: flightRoute?.airline ? {
+                name: flightRoute.airline.name,
+                iata: flightRoute.airline.iata,
+                icao: flightRoute.airline.icao,
+                country: flightRoute.airline.country
+            } : null,
+            origin: origin ? {
+                iata: origin.iata_code,
+                icao: origin.icao_code,
+                name: origin.name,
+                city: origin.municipality,
+                country: origin.country_name,
+                countryIso: origin.country_iso_name,
+                elevation: origin.elevation,
+                lat: origin.latitude,
+                lon: origin.longitude
+            } : null,
+            destination: destination ? {
+                iata: destination.iata_code,
+                icao: destination.icao_code,
+                name: destination.name,
+                city: destination.municipality,
+                country: destination.country_name,
+                countryIso: destination.country_iso_name,
+                elevation: destination.elevation,
+                lat: destination.latitude,
+                lon: destination.longitude
+            } : null,
+            live: liveAc ? {
+                lat: liveAc.lat ?? null,
+                lon: liveAc.lon ?? null,
+                altitudeFt: altFeet,
+                altitudeGeomFt: typeof liveAc.alt_geom === 'number' ? Math.round(liveAc.alt_geom) : null,
+                speedKts,
+                speedMph: speedKts != null ? Math.round(speedKts * 1.15078) : null,
+                speedKmh: speedKts != null ? Math.round(speedKts * 1.852) : null,
+                headingDeg: liveAc.track != null ? Math.round(liveAc.track) : null,
+                verticalRateFpm: liveAc.baro_rate != null ? Math.round(liveAc.baro_rate) : null,
+                squawk: liveAc.squawk || null,
+                hex: liveAc.hex ? liveAc.hex.toUpperCase() : null,
+                registration: liveAc.r || aircraftInfo?.registration || null,
+                aircraftTypeCode: liveAc.t || aircraftInfo?.icao_type || null,
+                emergency: liveAc.emergency || 'none',
+                lastSeenSec: liveAc.seen_pos != null ? Number(liveAc.seen_pos.toFixed(1)) : (liveAc.seen != null ? Number(liveAc.seen.toFixed(1)) : null),
+                rssi: liveAc.rssi ?? null
+            } : null,
+            aircraft: aircraftInfo ? {
+                type: aircraftInfo.type,
+                manufacturer: aircraftInfo.manufacturer,
+                registration: aircraftInfo.registration,
+                owner: aircraftInfo.registered_owner,
+                country: aircraftInfo.registered_owner_country_name,
+                photoUrl: aircraftInfo.url_photo || null,
+                photoThumb: aircraftInfo.url_photo_thumbnail || null
+            } : null,
+            metrics,
+            timestamp: new Date().toISOString()
+        });
+    } catch (e) {
+        console.error('Flight tracker error:', e);
+        res.status(500).json({ error: 'Flight radar link failed: ' + e.message });
+    }
+});
+
+// --- AUTOMATED RESEARCH API (Puppeteer - local desktop only) ---
+app.post('/api/research', express.json(), async (req, res) => {
+    const query = req.body.query;
+    if (!query) return res.status(400).json({ error: 'No query provided' });
+
+    if (process.env.VERCEL) {
+        return res.status(501).json({ error: 'Automated desktop screenshot research is only available when running JARVIS locally.' });
+    }
+
+    const desktopPath = path.join(require('os').homedir(), 'Desktop', 'Research');
+    
+    try {
+        const puppeteer = require('puppeteer-extra');
+        const StealthPlugin = require('puppeteer-extra-plugin-stealth');
+        puppeteer.use(StealthPlugin());
+
+        if (!fs.existsSync(desktopPath)) {
+            fs.mkdirSync(desktopPath, { recursive: true });
+        }
+
+        const browser = await puppeteer.launch({ 
+            headless: false, // Popping open the real browser to completely bypass CAPTCHAs
+            executablePath: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+            args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-blink-features=AutomationControlled'] 
+        });
+        const page = await browser.newPage();
+        await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
+        
+        // 1200x800 captures the top portion of Google perfectly
+        await page.setViewport({ width: 1200, height: 800 });
+        
+        // Go to google and wait for network idle to ensure AI Overview/results load
+        await page.goto(`https://www.google.com/search?q=${encodeURIComponent(query)}`, {
+            waitUntil: 'networkidle2',
+            timeout: 30000
+        });
+
+        const safeQuery = query.replace(/[^a-z0-9]/gi, '_').toLowerCase();
+        const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+        const fileName = `Research_${safeQuery}_${timestamp}.png`;
+        const filePath = path.join(desktopPath, fileName);
+
+        // Screenshot the visible viewport (top 800px)
+        await page.screenshot({ path: filePath, clip: { x: 0, y: 0, width: 1200, height: 800 } });
+        
+        await browser.close();
+        
+        res.json({ success: true, file: fileName });
+    } catch (e) {
+        console.error("Research error:", e);
+        res.status(500).json({ error: e.message });
+    }
 });
 
 const PORT = process.env.PORT || 3000;

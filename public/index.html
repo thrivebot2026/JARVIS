@@ -9,6 +9,8 @@
     <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&family=Rajdhani:wght@300;500;700&family=Caveat:wght@400;700&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 
     <style>
         :root {
@@ -1162,6 +1164,340 @@
         </div>
     </div>
 
+    <!-- FLIGHT TRACKER UI -->
+    <style>
+        #flight-tracker-ui {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(2, 6, 14, 0.96);
+            z-index: 210;
+            backdrop-filter: blur(12px);
+            padding: 20px 28px;
+            font-family: 'Rajdhani', sans-serif;
+            color: #e6f7ff;
+            flex-direction: column;
+            gap: 14px;
+            overflow: hidden;
+        }
+        #flight-tracker-ui.active {
+            display: flex;
+        }
+        .ft-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            border-bottom: 1px solid rgba(0, 212, 255, 0.35);
+            padding-bottom: 12px;
+            flex-wrap: wrap;
+        }
+        .ft-title {
+            font-family: 'Orbitron', sans-serif;
+            color: #00d4ff;
+            font-size: 24px;
+            letter-spacing: 2px;
+            text-shadow: 0 0 12px rgba(0, 212, 255, 0.5);
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .ft-search-bar {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex: 1;
+            max-width: 560px;
+        }
+        .ft-input {
+            flex: 1;
+            background: rgba(0, 20, 35, 0.85);
+            border: 1px solid rgba(0, 212, 255, 0.55);
+            color: #00e5ff;
+            padding: 9px 14px;
+            font-family: 'Orbitron', sans-serif;
+            font-size: 14px;
+            letter-spacing: 1.5px;
+            text-transform: uppercase;
+            outline: none;
+            border-radius: 3px;
+        }
+        .ft-input::placeholder {
+            color: rgba(0, 212, 255, 0.45);
+            font-family: 'Rajdhani', sans-serif;
+            letter-spacing: 0.5px;
+            text-transform: none;
+        }
+        .ft-btn {
+            background: rgba(0, 212, 255, 0.15);
+            border: 1px solid #00d4ff;
+            color: #00d4ff;
+            padding: 9px 16px;
+            font-family: 'Orbitron', sans-serif;
+            font-size: 12px;
+            letter-spacing: 1px;
+            cursor: pointer;
+            border-radius: 3px;
+            transition: background 0.2s, color 0.2s;
+            white-space: nowrap;
+        }
+        .ft-btn:hover {
+            background: #00d4ff;
+            color: #02050a;
+        }
+        .ft-btn.live-on {
+            background: rgba(0, 255, 136, 0.2);
+            border-color: #00ff88;
+            color: #00ff88;
+        }
+        .ft-close {
+            font-size: 26px;
+            color: #ff4455;
+            cursor: pointer;
+            padding: 0 6px;
+        }
+        .ft-recent {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 12px;
+            color: #7ab8cc;
+            min-height: 22px;
+            flex-wrap: wrap;
+        }
+        .ft-chip {
+            background: rgba(0, 212, 255, 0.08);
+            border: 1px solid rgba(0, 212, 255, 0.35);
+            color: #00d4ff;
+            padding: 2px 9px;
+            border-radius: 2px;
+            cursor: pointer;
+            font-family: 'Orbitron', sans-serif;
+            font-size: 10px;
+            letter-spacing: 0.8px;
+        }
+        .ft-chip:hover {
+            background: rgba(0, 212, 255, 0.25);
+        }
+        .ft-body {
+            flex: 1;
+            display: grid;
+            grid-template-columns: 1.45fr 1fr;
+            gap: 16px;
+            min-height: 0;
+        }
+        .ft-map-wrap {
+            position: relative;
+            border: 1px solid rgba(0, 212, 255, 0.45);
+            border-radius: 4px;
+            overflow: hidden;
+            background: #040b14;
+            min-height: 260px;
+        }
+        #flight-map {
+            width: 100%;
+            height: 100%;
+            background: #040b14;
+        }
+        .ft-map-badge {
+            position: absolute;
+            bottom: 12px;
+            left: 12px;
+            z-index: 500;
+            background: rgba(2, 8, 18, 0.88);
+            border: 1px solid rgba(0, 212, 255, 0.5);
+            color: #00e5ff;
+            padding: 5px 10px;
+            font-size: 12px;
+            font-family: 'Orbitron', sans-serif;
+            letter-spacing: 0.8px;
+            pointer-events: none;
+        }
+        .ft-info-panel {
+            border: 1px solid rgba(0, 212, 255, 0.35);
+            border-radius: 4px;
+            background: rgba(4, 14, 26, 0.78);
+            padding: 16px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+        .ft-empty {
+            margin: auto;
+            text-align: center;
+            color: #6ca6bc;
+            font-size: 15px;
+            padding: 20px;
+            line-height: 1.6;
+        }
+        .ft-card {
+            background: rgba(0, 212, 255, 0.05);
+            border: 1px solid rgba(0, 212, 255, 0.25);
+            border-radius: 3px;
+            padding: 12px;
+        }
+        .ft-flight-top {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            gap: 10px;
+        }
+        .ft-callsign {
+            font-family: 'Orbitron', sans-serif;
+            font-size: 26px;
+            color: #ffffff;
+            letter-spacing: 1.5px;
+        }
+        .ft-airline {
+            color: #7ccce0;
+            font-size: 15px;
+            margin-top: 2px;
+        }
+        .ft-status-badge {
+            font-family: 'Orbitron', sans-serif;
+            font-size: 11px;
+            padding: 4px 10px;
+            border-radius: 2px;
+            letter-spacing: 1px;
+            border: 1px solid #00ff88;
+            color: #00ff88;
+            background: rgba(0, 255, 136, 0.12);
+            white-space: nowrap;
+        }
+        .ft-status-badge.ground { border-color: #ffaa00; color: #ffaa00; background: rgba(255, 170, 0, 0.12); }
+        .ft-status-badge.idle { border-color: #8ab4c4; color: #8ab4c4; background: rgba(138, 180, 196, 0.12); }
+        .ft-status-badge.emergency { border-color: #ff2244; color: #ff2244; background: rgba(255, 34, 68, 0.18); }
+        .ft-route {
+            display: grid;
+            grid-template-columns: 1fr auto 1fr;
+            align-items: center;
+            gap: 10px;
+            text-align: center;
+        }
+        .ft-apt-code {
+            font-family: 'Orbitron', sans-serif;
+            font-size: 24px;
+            color: #00d4ff;
+        }
+        .ft-apt-name {
+            font-size: 12px;
+            color: #9ec8d8;
+            line-height: 1.25;
+            margin-top: 2px;
+        }
+        .ft-progress-bar {
+            width: 100%;
+            height: 6px;
+            background: rgba(0, 212, 255, 0.15);
+            border-radius: 3px;
+            overflow: hidden;
+            margin: 10px 0 6px;
+        }
+        .ft-progress-fill {
+            height: 100%;
+            background: linear-gradient(90deg, #0088ff, #00ffaa);
+            width: 0%;
+            transition: width 0.4s ease;
+        }
+        .ft-progress-meta {
+            display: flex;
+            justify-content: space-between;
+            font-size: 12px;
+            color: #89bfd2;
+        }
+        .ft-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 8px;
+        }
+        .ft-metric {
+            background: rgba(0, 10, 20, 0.55);
+            border: 1px solid rgba(0, 212, 255, 0.2);
+            padding: 8px 10px;
+            border-radius: 3px;
+        }
+        .ft-metric-label {
+            font-size: 10px;
+            color: #6ca6bc;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        .ft-metric-val {
+            font-family: 'Orbitron', sans-serif;
+            font-size: 14px;
+            color: #e6f7ff;
+            margin-top: 3px;
+        }
+        .ft-aircraft-card {
+            display: flex;
+            gap: 12px;
+            align-items: center;
+        }
+        .ft-aircraft-photo {
+            width: 130px;
+            height: 82px;
+            object-fit: cover;
+            border: 1px solid rgba(0, 212, 255, 0.35);
+            border-radius: 3px;
+            background: #020810;
+            flex-shrink: 0;
+        }
+        .ft-plane-icon {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 24px;
+            color: #00ffaa;
+            text-shadow: 0 0 10px #00ffaa, 0 0 20px rgba(0, 255, 170, 0.6);
+        }
+        .ft-apt-dot {
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: #00d4ff;
+            border: 2px solid #ffffff;
+            box-shadow: 0 0 10px #00d4ff;
+        }
+        .ft-apt-dot.dest {
+            background: #ffaa00;
+            box-shadow: 0 0 10px #ffaa00;
+        }
+        .leaflet-popup-content-wrapper, .leaflet-popup-tip {
+            background: rgba(2, 10, 20, 0.94);
+            color: #e6f7ff;
+            border: 1px solid rgba(0, 212, 255, 0.5);
+            font-family: 'Rajdhani', sans-serif;
+        }
+    </style>
+
+    <div id="flight-tracker-ui">
+        <div class="ft-header">
+            <div class="ft-title"><i class="fas fa-plane-departure"></i> FLIGHT TRACKER</div>
+            <div class="ft-search-bar">
+                <input type="text" id="ft-flight-input" class="ft-input" placeholder="Enter flight # or callsign (e.g. UA1, DL45, BA117)" onkeydown="if(event.key==='Enter') trackFlightFromInput()">
+                <button class="ft-btn" id="ft-track-btn" onclick="trackFlightFromInput()"><i class="fas fa-radar"></i> TRACK</button>
+                <button class="ft-btn" id="ft-auto-btn" onclick="toggleFlightAutoRefresh()" title="Auto-refresh every 15 seconds">AUTO: OFF</button>
+            </div>
+            <i class="fas fa-times ft-close" onclick="closeFlightTracker()" title="Close Flight Tracker"></i>
+        </div>
+
+        <div class="ft-recent" id="ft-recent-bar"></div>
+
+        <div class="ft-body">
+            <div class="ft-map-wrap">
+                <div id="flight-map"></div>
+                <div class="ft-map-badge" id="ft-map-badge">STANDBY — ENTER FLIGHT NUMBER</div>
+            </div>
+            <div class="ft-info-panel" id="ft-info-panel">
+                <div class="ft-empty">
+                    <i class="fas fa-plane" style="font-size:34px; color:#00d4ff; margin-bottom:10px; display:block;"></i>
+                    Enter any commercial flight number or ICAO callsign (e.g., <b>UA1</b>, <b>BA117</b>, <b>EK201</b>, <b>DAL45</b>) to pull live ADS-B telemetry, route map, aircraft profile, and flight progress.
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- Phishing Modal (Phase 4) -->
     <div id="phishing-modal" style="display:none; position:fixed; top:50%; left:50%; transform:translate(-50%, -50%); width:600px; height:450px; background:rgba(0,10,20,0.95); border:2px solid #00ffff; box-shadow:0 0 30px rgba(0,255,255,0.4); z-index:900; padding:20px; font-family:'Rajdhani', sans-serif;">
         <i class="fas fa-times" style="position:absolute; top:15px; right:20px; font-size:24px; color:#00ffff; cursor:pointer;" onclick="document.getElementById('phishing-modal').style.display='none'"></i>
@@ -1216,6 +1552,9 @@
             <input type="text" id="browser-url-input" class="browser-url-input" placeholder="Enter URL (e.g., https://example.com)" onkeydown="if(event.key === 'Enter') navigateActiveTab()">
             <button class="browser-btn" onclick="navigateActiveTab()">GO</button>
             <button class="browser-btn" onclick="openActiveTabExternal()" title="Open in External Browser"><i class="fas fa-external-link-alt"></i></button>
+            <label style="color:var(--primary-blue); font-size: 10px; display:flex; align-items:center; margin-left:10px; cursor:pointer;" title="Bypass Iframe Security (May break complex sites)">
+                <input type="checkbox" id="browser-proxy-toggle" style="margin-right:5px; accent-color: var(--primary-blue);"> Proxy
+            </label>
         </div>
         <div class="browser-frame-container" id="browser-frame-container">
             <!-- First Frame -->
@@ -1262,6 +1601,11 @@
         <div class="feature-item" onclick="openGodsEye()" style="cursor: pointer; border: 1px solid #ff0033; margin-top: 10px; background: rgba(255,0,51,0.05);">
             <h3 style="color: #ff0033;"><i class="fas fa-satellite-dish"></i> God's Eye</h3>
             <p>Global surveillance protocol with memory-purge streaming.</p>
+        </div>
+
+        <div class="feature-item" onclick="openFlightTracker()" style="cursor: pointer; border: 1px solid #00d4ff; margin-top: 10px; background: rgba(0,212,255,0.05);">
+            <h3 style="color: #00d4ff;"><i class="fas fa-plane-departure"></i> Flight Tracker</h3>
+            <p>Live ADS-B telemetry, route intelligence, aircraft details &amp; map.</p>
         </div>
 
         <div class="feature-item" style="border: 1px solid #bf00ff; margin-top: 10px; background: rgba(191,0,255,0.05);">
@@ -2652,6 +2996,32 @@
                 return;
             }
 
+            // --- AUTOMATED RESEARCH ---
+            if (query.startsWith("research ")) {
+                const topic = query.replace("research ", "").trim();
+                speak(`Researching ${topic}... I will save the snapshot to your desktop.`);
+                saveHistory(cmd, `Initiating automated research protocol for: ${topic}`);
+                
+                fetch('/api/research', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ query: topic })
+                }).then(res => res.json())
+                  .then(data => {
+                      if (data.success) {
+                          speak("Research complete. The snapshot has been saved.");
+                          saveHistory("SYSTEM", `Snapshot saved: ${data.file}`);
+                      } else {
+                          speak("There was an error conducting the research, sir.");
+                          saveHistory("SYSTEM", `Research error: ${data.error}`);
+                      }
+                  }).catch(err => {
+                      speak("Failed to connect to the research mainframe.");
+                      saveHistory("SYSTEM", `Research fetch error.`);
+                  });
+                return;
+            }
+
             // --- BROWSER COMMANDS ---
             if (query.includes("open browser") || query.includes("launch browser")) {
                 toggleBrowser(true);
@@ -3074,6 +3444,19 @@
                     closeGodsEye();
                 } else {
                     openGodsEye();
+                }
+                return;
+            }
+
+            // --- FLIGHT TRACKER ---
+            if (query.includes("flight tracker") || query.startsWith("track flight ") || query.startsWith("flight ")) {
+                if (query.includes("close") || query.includes("hide")) {
+                    closeFlightTracker();
+                    speak("Flight tracker closed, Sir.");
+                } else {
+                    const flightMatch = cmd.match(/(?:track\s+flight|flight\s+tracker|flight)\s+([a-z0-9\s-]+)/i);
+                    const extracted = flightMatch ? flightMatch[1].replace(/\b(status|info|map|please)\b/gi, '').trim() : '';
+                    openFlightTracker(extracted || undefined);
                 }
                 return;
             }
@@ -4824,17 +5207,24 @@
                 document.getElementById('browser-url-input').value = inputUrl;
             }
 
+            const proxyChecked = document.getElementById('browser-proxy-toggle').checked;
+            let finalUrl = inputUrl;
+            if (proxyChecked) {
+                // Use a public CORS proxy to strip X-Frame-Options
+                finalUrl = 'https://corsproxy.io/?url=' + encodeURIComponent(inputUrl);
+            }
+
             const tab = browserTabs.find(t => t.id === activeTabId);
             if (tab) {
-                tab.url = inputUrl;
+                tab.url = finalUrl;
                 try {
                     const u = new URL(inputUrl);
-                    tab.title = u.hostname.replace('www.', '');
+                    tab.title = proxyChecked ? '[P] ' + u.hostname.replace('www.', '') : u.hostname.replace('www.', '');
                 } catch(e) {
                     tab.title = inputUrl;
                 }
                 renderBrowserTabs();
-                loadIframeUrl(inputUrl);
+                loadIframeUrl(finalUrl);
             }
         }
 
@@ -5957,7 +6347,7 @@
             dropzone.style.backgroundColor = 'rgba(0,255,255,0.05)';
             inputEl.style.color = '#00ffff';
             
-            const prompt = `You are a strict cybersecurity AI. Analyze this text or URL for phishing, scams, or malware vectors. Output EXACTLY ONE WORD: "THREAT" if it is suspicious, malicious, a scam, or phishing. Output "SAFE" if it is entirely benign. Output ONLY the word. Data: ${input}`;
+            const prompt = `You are a strict cybersecurity AI. Analyze this text or URL for phishing, scams, or malware vectors. Output EXACTLY ONE WORD: "THREAT" if it is suspicious, malicious, a scam, or phishing. Output "SAFE" if it is entirely benign. Output ONLY the word, do not include any other text or explanation. Data: ${input}`;
             
             try {
                 const res = await fetch('/api/ai', {
@@ -5971,9 +6361,11 @@
                 laser.style.display = 'none';
                 inputEl.style.opacity = '1';
                 
-                verdict = verdict.replace(/[^A-Z]/g, '');
+                // Match the exact word THREAT or SAFE, ignoring punctuation
+                const isThreat = /\bTHREAT\b/.test(verdict) || verdict.includes('MALICIOUS') || verdict.includes('SCAM');
+                const isSafe = /\bSAFE\b/.test(verdict) || verdict.includes('BENIGN');
                 
-                if (verdict.includes('THREAT')) {
+                if (isThreat && !isSafe) {
                     dropzone.style.borderColor = '#ff0033';
                     dropzone.style.backgroundColor = 'rgba(255,0,51,0.1)';
                     inputEl.style.color = '#ff0033';
@@ -5991,6 +6383,360 @@
                 inputEl.style.opacity = '1';
                 speak("Scan failed. Backend unreachable.");
             }
+        }
+
+        // --- FLIGHT TRACKER LOGIC ---
+        let ftMap = null;
+        let ftLayerGroup = null;
+        let ftAutoTimer = null;
+        let ftActiveFlight = null;
+
+        function initFlightMap() {
+            if (ftMap || typeof L === 'undefined') return;
+            ftMap = L.map('flight-map', {
+                center: [25, 0],
+                zoom: 2,
+                worldCopyJump: true,
+                zoomControl: true
+            });
+            L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+                attribution: '&copy; OpenStreetMap &copy; CARTO',
+                subdomains: 'abcd',
+                maxZoom: 19
+            }).addTo(ftMap);
+            ftLayerGroup = L.layerGroup().addTo(ftMap);
+        }
+
+        function openFlightTracker(initialFlight) {
+            const ui = document.getElementById('flight-tracker-ui');
+            ui.classList.add('active');
+            initFlightMap();
+            renderFlightRecents();
+            setTimeout(() => { if (ftMap) ftMap.invalidateSize(); }, 120);
+
+            if (initialFlight) {
+                document.getElementById('ft-flight-input').value = initialFlight.toUpperCase();
+                trackFlight(initialFlight);
+            } else {
+                speak("Flight tracker online, Sir. Enter a flight number.");
+            }
+        }
+
+        function closeFlightTracker() {
+            document.getElementById('flight-tracker-ui').classList.remove('active');
+            if (ftAutoTimer) {
+                clearInterval(ftAutoTimer);
+                ftAutoTimer = null;
+                const btn = document.getElementById('ft-auto-btn');
+                if (btn) { btn.textContent = 'AUTO: OFF'; btn.classList.remove('live-on'); }
+            }
+        }
+
+        function toggleFlightAutoRefresh() {
+            const btn = document.getElementById('ft-auto-btn');
+            if (ftAutoTimer) {
+                clearInterval(ftAutoTimer);
+                ftAutoTimer = null;
+                btn.textContent = 'AUTO: OFF';
+                btn.classList.remove('live-on');
+            } else {
+                btn.textContent = 'AUTO: ON';
+                btn.classList.add('live-on');
+                if (ftActiveFlight) trackFlight(ftActiveFlight, true);
+                ftAutoTimer = setInterval(() => {
+                    if (ftActiveFlight && document.getElementById('flight-tracker-ui').classList.contains('active')) {
+                        trackFlight(ftActiveFlight, true);
+                    }
+                }, 15000);
+            }
+        }
+
+        function getRecentFlights() {
+            try { return JSON.parse(localStorage.getItem('jarvis_recent_flights') || '[]'); } catch { return []; }
+        }
+
+        function saveRecentFlight(code) {
+            const clean = code.toUpperCase().replace(/\s+/g, '');
+            if (!clean) return;
+            const list = [clean, ...getRecentFlights().filter(f => f !== clean)].slice(0, 6);
+            localStorage.setItem('jarvis_recent_flights', JSON.stringify(list));
+            renderFlightRecents();
+        }
+
+        function renderFlightRecents() {
+            const bar = document.getElementById('ft-recent-bar');
+            if (!bar) return;
+            const list = getRecentFlights();
+            if (list.length === 0) {
+                bar.innerHTML = '<span>Try:</span>' + ['UA1', 'BA117', 'EK201', 'DL45', 'AA100'].map(f =>
+                    `<span class="ft-chip" onclick="document.getElementById('ft-flight-input').value='${f}';trackFlight('${f}')">${f}</span>`
+                ).join('');
+                return;
+            }
+            bar.innerHTML = '<span>Recent:</span>' + list.map(f =>
+                `<span class="ft-chip" onclick="document.getElementById('ft-flight-input').value='${f}';trackFlight('${f}')">${f}</span>`
+            ).join('');
+        }
+
+        function trackFlightFromInput() {
+            const val = document.getElementById('ft-flight-input').value.trim();
+            if (!val) return;
+            trackFlight(val, false);
+        }
+
+        // Great-circle arc points for smooth geodesic route lines
+        function greatCirclePoints(lat1, lon1, lat2, lon2, segments = 64) {
+            const toRad = d => (d * Math.PI) / 180;
+            const toDeg = r => (r * 180) / Math.PI;
+            const φ1 = toRad(lat1), λ1 = toRad(lon1);
+            const φ2 = toRad(lat2), λ2 = toRad(lon2);
+            const d = 2 * Math.asin(Math.sqrt(
+                Math.pow(Math.sin((φ2 - φ1) / 2), 2) +
+                Math.cos(φ1) * Math.cos(φ2) * Math.pow(Math.sin((λ2 - λ1) / 2), 2)
+            ));
+            if (d === 0 || isNaN(d)) return [[lat1, lon1], [lat2, lon2]];
+            const pts = [];
+            for (let i = 0; i <= segments; i++) {
+                const f = i / segments;
+                const A = Math.sin((1 - f) * d) / Math.sin(d);
+                const B = Math.sin(f * d) / Math.sin(d);
+                const x = A * Math.cos(φ1) * Math.cos(λ1) + B * Math.cos(φ2) * Math.cos(λ2);
+                const y = A * Math.cos(φ1) * Math.sin(λ1) + B * Math.cos(φ2) * Math.sin(λ2);
+                const z = A * Math.sin(φ1) + B * Math.sin(φ2);
+                const φ = Math.atan2(z, Math.sqrt(x * x + y * y));
+                const λ = Math.atan2(y, x);
+                pts.push([toDeg(φ), toDeg(λ)]);
+            }
+            return pts;
+        }
+
+        function formatEta(minutes) {
+            if (minutes == null || isNaN(minutes)) return '—';
+            const h = Math.floor(minutes / 60);
+            const m = minutes % 60;
+            return h > 0 ? `${h}h ${m}m` : `${m}m`;
+        }
+
+        function escapeFtHtml(str) {
+            return String(str ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        }
+
+        async function trackFlight(flightNumber, silent = false) {
+            const panel = document.getElementById('ft-info-panel');
+            const badge = document.getElementById('ft-map-badge');
+            const btn = document.getElementById('ft-track-btn');
+
+            if (!silent) {
+                panel.innerHTML = `<div class="ft-empty"><i class="fas fa-circle-notch fa-spin" style="font-size:28px; color:#00d4ff; margin-bottom:10px; display:block;"></i>Scanning ADS-B radar &amp; route intelligence for <b>${escapeFtHtml(flightNumber.toUpperCase())}</b>...</div>`;
+                badge.textContent = `SCANNING ${flightNumber.toUpperCase()}...`;
+            }
+            btn.disabled = true;
+
+            try {
+                const res = await fetch(`/api/flight?number=${encodeURIComponent(flightNumber)}`);
+                const data = await res.json();
+                btn.disabled = false;
+
+                if (!res.ok) {
+                    badge.textContent = 'SIGNAL NOT FOUND';
+                    panel.innerHTML = `<div class="ft-empty" style="color:#ff8899;"><i class="fas fa-exclamation-triangle" style="font-size:28px; color:#ff4455; margin-bottom:10px; display:block;"></i>${escapeFtHtml(data.error || 'Unable to locate flight.')}</div>`;
+                    if (!silent) speak(`No flight data found for ${flightNumber}.`);
+                    return;
+                }
+
+                ftActiveFlight = data.iata || flightNumber;
+                saveRecentFlight(ftActiveFlight);
+                renderFlightInfo(data);
+                renderFlightMap(data);
+
+                if (!silent) {
+                    const routeSpoken = data.origin && data.destination
+                        ? ` from ${data.origin.city || data.origin.iata} to ${data.destination.city || data.destination.iata}`
+                        : '';
+                    speak(`Tracking ${data.iata || data.callsign}${routeSpoken}. Status: ${data.status.toLowerCase()}.`);
+                }
+            } catch (err) {
+                btn.disabled = false;
+                badge.textContent = 'RADAR LINK ERROR';
+                panel.innerHTML = `<div class="ft-empty" style="color:#ff8899;">Failed to reach flight tracking backend: ${escapeFtHtml(err.message)}</div>`;
+            }
+        }
+
+        function renderFlightInfo(data) {
+            const panel = document.getElementById('ft-info-panel');
+            let statusClass = '';
+            if (data.status.startsWith('EMERGENCY')) statusClass = 'emergency';
+            else if (data.status === 'ON GROUND') statusClass = 'ground';
+            else if (data.status.includes('NOT CURRENTLY')) statusClass = 'idle';
+
+            const airlineText = data.airline
+                ? `${escapeFtHtml(data.airline.name)} (${escapeFtHtml(data.airline.country || data.airline.icao)})`
+                : 'Airline unavailable';
+
+            const routeHtml = (data.origin || data.destination) ? `
+                <div class="ft-card">
+                    <div class="ft-route">
+                        <div>
+                            <div class="ft-apt-code">${escapeFtHtml(data.origin?.iata || data.origin?.icao || '—')}</div>
+                            <div class="ft-apt-name">${escapeFtHtml(data.origin?.city || '')}${data.origin?.countryIso ? ', ' + escapeFtHtml(data.origin.countryIso) : ''}<br>${escapeFtHtml(data.origin?.name || '')}</div>
+                        </div>
+                        <div style="color:#00d4ff; font-size:18px;">
+                            <i class="fas fa-long-arrow-alt-right"></i>
+                            <div style="font-size:10px; color:#7ab8cc; margin-top:2px;">${data.metrics?.totalMiles ? data.metrics.totalMiles.toLocaleString() + ' mi' : ''}</div>
+                        </div>
+                        <div>
+                            <div class="ft-apt-code" style="color:#ffaa00;">${escapeFtHtml(data.destination?.iata || data.destination?.icao || '—')}</div>
+                            <div class="ft-apt-name">${escapeFtHtml(data.destination?.city || '')}${data.destination?.countryIso ? ', ' + escapeFtHtml(data.destination.countryIso) : ''}<br>${escapeFtHtml(data.destination?.name || '')}</div>
+                        </div>
+                    </div>
+                    ${data.metrics ? `
+                        <div class="ft-progress-bar">
+                            <div class="ft-progress-fill" style="width:${data.metrics.progressPct ?? 0}%;"></div>
+                        </div>
+                        <div class="ft-progress-meta">
+                            <span>${data.metrics.flownMiles != null ? data.metrics.flownMiles.toLocaleString() + ' mi flown' : 'Total: ' + data.metrics.totalKm.toLocaleString() + ' km'}</span>
+                            <span>${data.metrics.progressPct != null ? data.metrics.progressPct + '% complete' : 'Route mapped'}</span>
+                            <span>${data.metrics.remainingMiles != null ? data.metrics.remainingMiles.toLocaleString() + ' mi left' + (data.metrics.etaMinutes != null ? ' • ETA ' + formatEta(data.metrics.etaMinutes) : '') : ''}</span>
+                        </div>
+                    ` : ''}
+                </div>
+            ` : '';
+
+            const live = data.live;
+            const telemetryHtml = `
+                <div class="ft-card">
+                    <div style="font-size:11px; color:#00d4ff; font-family:'Orbitron'; letter-spacing:1px; margin-bottom:8px;">
+                        <i class="fas fa-satellite"></i> ${live ? 'LIVE ADS-B TELEMETRY' : 'NO LIVE ADS-B SIGNAL'}
+                    </div>
+                    <div class="ft-grid">
+                        <div class="ft-metric">
+                            <div class="ft-metric-label">Altitude</div>
+                            <div class="ft-metric-val">${live?.altitudeFt != null ? live.altitudeFt.toLocaleString() + ' ft' : '—'}</div>
+                        </div>
+                        <div class="ft-metric">
+                            <div class="ft-metric-label">Speed</div>
+                            <div class="ft-metric-val">${live?.speedKts != null ? live.speedKts + ' kt' : '—'}</div>
+                        </div>
+                        <div class="ft-metric">
+                            <div class="ft-metric-label">Heading</div>
+                            <div class="ft-metric-val">${live?.headingDeg != null ? live.headingDeg + '°' : '—'}</div>
+                        </div>
+                        <div class="ft-metric">
+                            <div class="ft-metric-label">Vert Rate</div>
+                            <div class="ft-metric-val">${live?.verticalRateFpm != null ? (live.verticalRateFpm > 0 ? '+' : '') + live.verticalRateFpm + ' fpm' : '—'}</div>
+                        </div>
+                        <div class="ft-metric">
+                            <div class="ft-metric-label">Speed (mph)</div>
+                            <div class="ft-metric-val">${live?.speedMph != null ? live.speedMph + ' mph' : '—'}</div>
+                        </div>
+                        <div class="ft-metric">
+                            <div class="ft-metric-label">Squawk</div>
+                            <div class="ft-metric-val">${escapeFtHtml(live?.squawk || '—')}</div>
+                        </div>
+                    </div>
+                    ${live?.lastSeenSec != null ? `<div style="margin-top:8px; font-size:11px; color:#6ca6bc;">Last ping: ${live.lastSeenSec}s ago &bull; Mode-S Hex: ${escapeFtHtml(live.hex || '—')} &bull; Updated ${new Date(data.timestamp).toLocaleTimeString()}</div>` : `<div style="margin-top:8px; font-size:11px; color:#6ca6bc;">Aircraft is not currently transmitting live ADS-B data. Route displayed from aviation database.</div>`}
+                </div>
+            `;
+
+            const ac = data.aircraft;
+            const aircraftHtml = (ac || live?.registration || live?.aircraftTypeCode) ? `
+                <div class="ft-card ft-aircraft-card">
+                    ${ac?.photoThumb || ac?.photoUrl ? `<img class="ft-aircraft-photo" src="${escapeFtHtml(ac.photoThumb || ac.photoUrl)}" alt="Aircraft" onerror="this.style.display='none'">` : ''}
+                    <div style="font-size:13px; line-height:1.5; color:#c8e8f5;">
+                        <div style="font-family:'Orbitron'; font-size:13px; color:#00d4ff;">${escapeFtHtml(ac?.type || live?.aircraftTypeCode || 'Aircraft')}</div>
+                        ${ac?.manufacturer ? `<div><b>Manufacturer:</b> ${escapeFtHtml(ac.manufacturer)}</div>` : ''}
+                        ${(ac?.registration || live?.registration) ? `<div><b>Tail / Reg:</b> ${escapeFtHtml(ac?.registration || live?.registration)}</div>` : ''}
+                        ${ac?.owner ? `<div><b>Operator:</b> ${escapeFtHtml(ac.owner)}</div>` : ''}
+                    </div>
+                </div>
+            ` : '';
+
+            panel.innerHTML = `
+                <div class="ft-card">
+                    <div class="ft-flight-top">
+                        <div>
+                            <div class="ft-callsign">${escapeFtHtml(data.iata || data.callsign)} <span style="font-size:14px; color:#6ca6bc;">/ ${escapeFtHtml(data.callsign)}</span></div>
+                            <div class="ft-airline">${airlineText}</div>
+                        </div>
+                        <span class="ft-status-badge ${statusClass}">${escapeFtHtml(data.status)}</span>
+                    </div>
+                </div>
+                ${routeHtml}
+                ${telemetryHtml}
+                ${aircraftHtml}
+            `;
+        }
+
+        function renderFlightMap(data) {
+            initFlightMap();
+            if (!ftMap || !ftLayerGroup) return;
+            ftLayerGroup.clearLayers();
+
+            const badge = document.getElementById('ft-map-badge');
+            const boundsPoints = [];
+            const origin = data.origin;
+            const dest = data.destination;
+            const live = data.live;
+
+            if (origin?.lat != null && origin?.lon != null) {
+                const icon = L.divIcon({ className: '', html: '<div class="ft-apt-dot"></div>', iconSize: [12, 12], iconAnchor: [6, 6] });
+                L.marker([origin.lat, origin.lon], { icon })
+                    .bindPopup(`<b>ORIGIN: ${escapeFtHtml(origin.iata || origin.icao)}</b><br>${escapeFtHtml(origin.name || '')}<br>${escapeFtHtml(origin.city || '')}`)
+                    .addTo(ftLayerGroup);
+                boundsPoints.push([origin.lat, origin.lon]);
+            }
+
+            if (dest?.lat != null && dest?.lon != null) {
+                const icon = L.divIcon({ className: '', html: '<div class="ft-apt-dot dest"></div>', iconSize: [12, 12], iconAnchor: [6, 6] });
+                L.marker([dest.lat, dest.lon], { icon })
+                    .bindPopup(`<b>DEST: ${escapeFtHtml(dest.iata || dest.icao)}</b><br>${escapeFtHtml(dest.name || '')}<br>${escapeFtHtml(dest.city || '')}`)
+                    .addTo(ftLayerGroup);
+                boundsPoints.push([dest.lat, dest.lon]);
+            }
+
+            if (origin?.lat != null && dest?.lat != null) {
+                const fullRoute = greatCirclePoints(origin.lat, origin.lon, dest.lat, dest.lon);
+                L.polyline(fullRoute, {
+                    color: '#00d4ff',
+                    weight: 2,
+                    opacity: 0.45,
+                    dashArray: '6, 8'
+                }).addTo(ftLayerGroup);
+            }
+
+            if (live?.lat != null && live?.lon != null) {
+                if (origin?.lat != null && origin?.lon != null) {
+                    const flownPts = greatCirclePoints(origin.lat, origin.lon, live.lat, live.lon, 32);
+                    L.polyline(flownPts, {
+                        color: '#00ffaa',
+                        weight: 3,
+                        opacity: 0.9
+                    }).addTo(ftLayerGroup);
+                }
+
+                const heading = live.headingDeg != null ? live.headingDeg - 45 : -45;
+                const planeIcon = L.divIcon({
+                    className: 'ft-plane-icon',
+                    html: `<i class="fas fa-plane" style="transform: rotate(${heading}deg);"></i>`,
+                    iconSize: [28, 28],
+                    iconAnchor: [14, 14]
+                });
+                L.marker([live.lat, live.lon], { icon: planeIcon })
+                    .bindPopup(`<b>${escapeFtHtml(data.iata || data.callsign)}</b><br>Alt: ${live.altitudeFt != null ? live.altitudeFt.toLocaleString() + ' ft' : '—'}<br>Speed: ${live.speedKts != null ? live.speedKts + ' kt' : '—'}<br>Heading: ${live.headingDeg != null ? live.headingDeg + '°' : '—'}<br>Coords: ${live.lat.toFixed(3)}, ${live.lon.toFixed(3)}`)
+                    .addTo(ftLayerGroup)
+                    .openPopup();
+                boundsPoints.push([live.lat, live.lon]);
+                badge.textContent = `LIVE • ${live.lat.toFixed(3)}°, ${live.lon.toFixed(3)}° • ${live.altitudeFt != null ? live.altitudeFt.toLocaleString() + ' FT' : ''}`;
+            } else {
+                badge.textContent = `ROUTE MAP • NOT CURRENTLY TRANSMITTING ADS-B`;
+            }
+
+            if (boundsPoints.length === 1) {
+                ftMap.setView(boundsPoints[0], 6);
+            } else if (boundsPoints.length >= 2) {
+                ftMap.fitBounds(boundsPoints, { padding: [45, 45], maxZoom: 8 });
+            }
+            setTimeout(() => { if (ftMap) ftMap.invalidateSize(); }, 80);
         }
 
         // Initialize features on load
