@@ -788,10 +788,213 @@ function normalizeFlightCandidates(rawInput) {
     return Array.from(candidates);
 }
 
+const FR24_HEADERS = {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+};
+
+function formatFr24AircraftPhoto(images) {
+    if (!images) return null;
+    if (Array.isArray(images.large) && images.large[0]?.src) return images.large[0].src;
+    if (Array.isArray(images.medium) && images.medium[0]?.src) return images.medium[0].src;
+    if (Array.isArray(images.thumbnails) && images.thumbnails[0]?.src) return images.thumbnails[0].src;
+    return null;
+}
+
+async function fetchFromFR24(query, candidates) {
+    const cleanQ = query.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const searchRes = await fetch(`https://www.flightradar24.com/v1/search/web/find?query=${encodeURIComponent(cleanQ)}&limit=10`, {
+        headers: FR24_HEADERS
+    });
+    if (!searchRes.ok) return null;
+    const searchData = await searchRes.json();
+    const results = Array.isArray(searchData?.results) ? searchData.results : [];
+
+    // Prefer exact live flight match
+    const exactMatch = (item) => {
+        const d = item.detail || {};
+        const fl = (d.flight || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        const cs = (d.callsign || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        return candidates.includes(fl) || candidates.includes(cs) || fl === cleanQ || cs === cleanQ;
+    };
+
+    const liveItem = results.find(r => r.type === 'live' && exactMatch(r))
+        || results.find(r => r.type === 'live' && r.match === 'exact');
+
+    if (!liveItem || !liveItem.id) {
+        return null;
+    }
+
+    const chRes = await fetch(`https://data-live.flightradar24.com/clickhandler/?version=1.5&flight=${encodeURIComponent(liveItem.id)}`, {
+        headers: FR24_HEADERS
+    });
+    if (!chRes.ok) return null;
+    const ch = await chRes.json();
+
+    const origin = ch.airport?.origin || null;
+    const dest = ch.airport?.destination || null;
+    const trailRaw = Array.isArray(ch.trail) ? ch.trail : [];
+    const latestTrail = trailRaw[0] || null;
+    const detail = liveItem.detail || {};
+
+    const lat = latestTrail?.lat ?? detail.lat ?? null;
+    const lon = latestTrail?.lng ?? detail.lon ?? null;
+    const altFt = latestTrail?.alt != null ? Math.round(latestTrail.alt) : null;
+    const speedKts = latestTrail?.spd != null ? Math.round(latestTrail.spd) : null;
+    const headingDeg = latestTrail?.hd != null ? Math.round(latestTrail.hd) : null;
+
+    // Sample trail (newest -> oldest in FR24, reverse to oldest -> newest for map polyline)
+    const trail = trailRaw
+        .filter(p => p.lat != null && p.lng != null)
+        .filter((_, idx) => idx === 0 || idx === trailRaw.length - 1 || idx % Math.max(1, Math.floor(trailRaw.length / 120)) === 0)
+        .reverse()
+        .map(p => [p.lat, p.lng]);
+
+    const statusObj = ch.status || {};
+    const statusLive = Boolean(statusObj.live);
+    let statusText = (statusObj.text || '').trim();
+    if (!statusText) statusText = statusLive ? 'AIRBORNE' : 'SCHEDULED';
+
+    let statusTone = 'idle';
+    if (statusObj.generic?.status?.color === 'green' || statusLive) statusTone = 'live';
+    if (statusObj.generic?.status?.color === 'yellow' || /delay|ground|taxi|divert/i.test(statusText)) statusTone = 'ground';
+    if (statusObj.generic?.status?.color === 'red' || /cancel|emerg/i.test(statusText)) statusTone = 'emergency';
+
+    // Times (Unix seconds -> ms ISO strings for clean frontend timezone formatting)
+    const tSchedDep = ch.time?.scheduled?.departure ? ch.time.scheduled.departure * 1000 : null;
+    const tRealDep = ch.time?.real?.departure ? ch.time.real.departure * 1000 : null;
+    const tEstDep = ch.time?.estimated?.departure ? ch.time.estimated.departure * 1000 : null;
+    const tSchedArr = ch.time?.scheduled?.arrival ? ch.time.scheduled.arrival * 1000 : null;
+    const tRealArr = ch.time?.real?.arrival ? ch.time.real.arrival * 1000 : null;
+    const tEstArr = (ch.time?.estimated?.arrival || ch.time?.other?.eta) ? (ch.time.estimated?.arrival || ch.time.other?.eta) * 1000 : null;
+
+    let metrics = null;
+    if (origin?.position?.latitude != null && dest?.position?.latitude != null) {
+        const totalMiles = haversineMiles(
+            origin.position.latitude, origin.position.longitude,
+            dest.position.latitude, dest.position.longitude
+        );
+        metrics = {
+            totalMiles: Math.round(totalMiles),
+            totalKm: Math.round(totalMiles * 1.60934),
+            flownMiles: null,
+            remainingMiles: null,
+            progressPct: null,
+            etaMinutes: null
+        };
+        if (lat != null && lon != null) {
+            const flown = haversineMiles(origin.position.latitude, origin.position.longitude, lat, lon);
+            const remaining = haversineMiles(lat, lon, dest.position.latitude, dest.position.longitude);
+            const pct = (flown + remaining) > 0 ? Math.max(0, Math.min(100, (flown / (flown + remaining)) * 100)) : 0;
+            metrics.flownMiles = Math.round(flown);
+            metrics.remainingMiles = Math.round(remaining);
+            metrics.progressPct = Number(pct.toFixed(1));
+            if (tEstArr) {
+                metrics.etaMinutes = Math.max(0, Math.round((tEstArr - Date.now()) / 60000));
+            } else if (speedKts && speedKts > 60) {
+                metrics.etaMinutes = Math.round((remaining / (speedKts * 1.15078)) * 60);
+            }
+        }
+    }
+
+    // Estimate vertical rate from last two trail points if available
+    let verticalRateFpm = null;
+    if (trailRaw.length >= 2 && trailRaw[0].alt != null && trailRaw[1].alt != null && trailRaw[0].ts && trailRaw[1].ts) {
+        const dtMin = (trailRaw[0].ts - trailRaw[1].ts) / 60;
+        if (dtMin > 0 && dtMin < 10) {
+            verticalRateFpm = Math.round((trailRaw[0].alt - trailRaw[1].alt) / dtMin);
+        }
+    }
+
+    const photoUrl = formatFr24AircraftPhoto(ch.aircraft?.images);
+
+    return {
+        source: 'flightradar24',
+        query: query.toUpperCase(),
+        callsign: ch.identification?.callsign || detail.callsign || cleanQ,
+        iata: ch.identification?.number?.default || detail.flight || cleanQ,
+        status: statusText.toUpperCase(),
+        statusTone,
+        isLive: statusLive,
+        airline: ch.airline ? {
+            name: ch.airline.name,
+            iata: ch.airline.code?.iata || detail.operator,
+            icao: ch.airline.code?.icao || detail.operator,
+            logoUrl: detail.logo || null
+        } : (detail.operator ? { name: detail.operator, logoUrl: detail.logo || null } : null),
+        origin: origin ? {
+            iata: origin.code?.iata,
+            icao: origin.code?.icao,
+            name: origin.name,
+            city: origin.position?.region?.city,
+            country: origin.position?.country?.name,
+            countryIso: origin.position?.country?.code,
+            elevation: origin.position?.altitude,
+            lat: origin.position?.latitude,
+            lon: origin.position?.longitude,
+            timezone: origin.timezone?.name || null,
+            tzAbbr: origin.timezone?.abbr || null,
+            terminal: origin.info?.terminal || null,
+            gate: origin.info?.gate || null,
+            baggage: origin.info?.baggage || null
+        } : null,
+        destination: dest ? {
+            iata: dest.code?.iata,
+            icao: dest.code?.icao,
+            name: dest.name,
+            city: dest.position?.region?.city,
+            country: dest.position?.country?.name,
+            countryIso: dest.position?.country?.code,
+            elevation: dest.position?.altitude,
+            lat: dest.position?.latitude,
+            lon: dest.position?.longitude,
+            timezone: dest.timezone?.name || null,
+            tzAbbr: dest.timezone?.abbr || null,
+            terminal: dest.info?.terminal || null,
+            gate: dest.info?.gate || null,
+            baggage: dest.info?.baggage || null
+        } : null,
+        times: {
+            scheduledDeparture: tSchedDep,
+            estimatedDeparture: tEstDep,
+            actualDeparture: tRealDep,
+            scheduledArrival: tSchedArr,
+            estimatedArrival: tEstArr,
+            actualArrival: tRealArr
+        },
+        live: (lat != null && lon != null) ? {
+            lat,
+            lon,
+            altitudeFt: altFt,
+            speedKts,
+            speedMph: speedKts != null ? Math.round(speedKts * 1.15078) : null,
+            speedKmh: speedKts != null ? Math.round(speedKts * 1.852) : null,
+            headingDeg,
+            verticalRateFpm,
+            squawk: null,
+            hex: ch.aircraft?.hex ? ch.aircraft.hex.toUpperCase() : null,
+            registration: ch.aircraft?.registration || detail.reg || null,
+            aircraftTypeCode: ch.aircraft?.model?.code || detail.ac_type || null,
+            emergency: 'none',
+            lastSeenSec: latestTrail?.ts ? Math.max(0, Math.round(Date.now() / 1000 - latestTrail.ts)) : null
+        } : null,
+        aircraft: ch.aircraft ? {
+            type: ch.aircraft.model?.text || ch.aircraft.model?.code || null,
+            manufacturer: null,
+            registration: ch.aircraft.registration || detail.reg || null,
+            owner: ch.airline?.name || null,
+            photoUrl,
+            photoThumb: ch.aircraft.images?.thumbnails?.[0]?.src || photoUrl
+        } : null,
+        trail,
+        metrics,
+        timestamp: new Date().toISOString()
+    };
+}
+
 app.get('/api/flight', async (req, res) => {
     const rawNumber = (req.query.number || '').trim();
     if (!rawNumber) {
-        return res.status(400).json({ error: 'Please provide a flight number (e.g. UA1, DL45, BA117).' });
+        return res.status(400).json({ error: 'Please provide a flight number (e.g. UA1, DL153, BA117).' });
     }
 
     const candidates = normalizeFlightCandidates(rawNumber);
@@ -799,6 +1002,17 @@ app.get('/api/flight', async (req, res) => {
         return res.status(400).json({ error: 'Invalid flight number format.' });
     }
 
+    // 1. Primary: Flightradar24 live feed (includes oceanic flights, trail, times, terminals & gates)
+    try {
+        const fr24Data = await fetchFromFR24(rawNumber, candidates);
+        if (fr24Data) {
+            return res.json(fr24Data);
+        }
+    } catch (e) {
+        console.warn('FR24 lookup failed, falling back to ADS-B:', e.message);
+    }
+
+    // 2. Fallback: adsbdb.com (route) + adsb.lol (live telemetry)
     let flightRoute = null;
     let liveAc = null;
     let matchedCallsign = candidates[0];

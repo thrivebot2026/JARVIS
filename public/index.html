@@ -1170,8 +1170,8 @@
             display: none;
             position: fixed;
             inset: 0;
-            background: rgba(2, 6, 14, 0.96);
-            z-index: 210;
+            background: rgba(2, 6, 14, 0.98);
+            z-index: 2000;
             backdrop-filter: blur(12px);
             padding: 20px 28px;
             font-family: 'Rajdhani', sans-serif;
@@ -6399,10 +6399,13 @@
                 worldCopyJump: true,
                 zoomControl: true
             });
-            L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-                attribution: '&copy; OpenStreetMap &copy; CARTO',
-                subdomains: 'abcd',
-                maxZoom: 19
+            L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+                attribution: 'Tiles &copy; Esri &mdash; Esri, DeLorme, NAVTEQ',
+                maxZoom: 16
+            }).addTo(ftMap);
+            L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {
+                maxZoom: 16,
+                opacity: 0.75
             }).addTo(ftMap);
             ftLayerGroup = L.layerGroup().addTo(ftMap);
         }
@@ -6562,16 +6565,44 @@
             }
         }
 
+        function formatFlightTime(ms, tz) {
+            if (!ms) return '—';
+            try {
+                const opts = { hour: '2-digit', minute: '2-digit', hour12: true };
+                if (tz) opts.timeZone = tz;
+                return new Date(ms).toLocaleTimeString([], opts);
+            } catch {
+                return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
+            }
+        }
+
         function renderFlightInfo(data) {
             const panel = document.getElementById('ft-info-panel');
             let statusClass = '';
-            if (data.status.startsWith('EMERGENCY')) statusClass = 'emergency';
-            else if (data.status === 'ON GROUND') statusClass = 'ground';
-            else if (data.status.includes('NOT CURRENTLY')) statusClass = 'idle';
+            if (data.statusTone === 'emergency' || data.status.startsWith('EMERGENCY')) statusClass = 'emergency';
+            else if (data.statusTone === 'ground' || data.status === 'ON GROUND') statusClass = 'ground';
+            else if (data.statusTone === 'idle' || data.status.includes('NOT CURRENTLY')) statusClass = 'idle';
 
+            const airlineLogo = data.airline?.logoUrl
+                ? `<img src="${escapeFtHtml(data.airline.logoUrl)}" alt="" style="height:22px; max-width:90px; object-fit:contain; vertical-align:middle; margin-right:8px; filter:brightness(1.1);" onerror="this.style.display='none'">`
+                : '';
             const airlineText = data.airline
-                ? `${escapeFtHtml(data.airline.name)} (${escapeFtHtml(data.airline.country || data.airline.icao)})`
+                ? `${airlineLogo}${escapeFtHtml(data.airline.name)}${data.airline.country ? ' (' + escapeFtHtml(data.airline.country) + ')' : ''}`
                 : 'Airline unavailable';
+
+            const times = data.times || {};
+            const depLabel = times.actualDeparture ? 'ACTUAL DEP' : (times.estimatedDeparture ? 'EST DEP' : 'SCHED DEP');
+            const depTimeMs = times.actualDeparture || times.estimatedDeparture || times.scheduledDeparture;
+            const arrLabel = times.actualArrival ? 'ACTUAL ARR' : (times.estimatedArrival ? 'EST ARR' : 'SCHED ARR');
+            const arrTimeMs = times.actualArrival || times.estimatedArrival || times.scheduledArrival;
+
+            const originMeta = [];
+            if (data.origin?.terminal) originMeta.push(`T${escapeFtHtml(data.origin.terminal)}`);
+            if (data.origin?.gate) originMeta.push(`Gate ${escapeFtHtml(data.origin.gate)}`);
+            const destMeta = [];
+            if (data.destination?.terminal) destMeta.push(`T${escapeFtHtml(data.destination.terminal)}`);
+            if (data.destination?.gate) destMeta.push(`Gate ${escapeFtHtml(data.destination.gate)}`);
+            if (data.destination?.baggage) destMeta.push(`Bag ${escapeFtHtml(data.destination.baggage)}`);
 
             const routeHtml = (data.origin || data.destination) ? `
                 <div class="ft-card">
@@ -6579,6 +6610,9 @@
                         <div>
                             <div class="ft-apt-code">${escapeFtHtml(data.origin?.iata || data.origin?.icao || '—')}</div>
                             <div class="ft-apt-name">${escapeFtHtml(data.origin?.city || '')}${data.origin?.countryIso ? ', ' + escapeFtHtml(data.origin.countryIso) : ''}<br>${escapeFtHtml(data.origin?.name || '')}</div>
+                            ${depTimeMs ? `<div style="margin-top:6px; font-family:'Orbitron'; font-size:13px; color:#00ffaa;">${formatFlightTime(depTimeMs, data.origin?.timezone)}${data.origin?.tzAbbr ? ' <span style="font-size:10px; color:#7ab8cc;">' + escapeFtHtml(data.origin.tzAbbr) + '</span>' : ''}</div>` : ''}
+                            ${depTimeMs ? `<div style="font-size:10px; color:#6ca6bc; letter-spacing:0.6px;">${depLabel}${times.scheduledDeparture && times.actualDeparture ? ' (Sched ' + formatFlightTime(times.scheduledDeparture, data.origin?.timezone) + ')' : ''}</div>` : ''}
+                            ${originMeta.length ? `<div style="margin-top:3px; font-size:11px; color:#9ec8d8;">${originMeta.join(' &bull; ')}</div>` : ''}
                         </div>
                         <div style="color:#00d4ff; font-size:18px;">
                             <i class="fas fa-long-arrow-alt-right"></i>
@@ -6587,6 +6621,9 @@
                         <div>
                             <div class="ft-apt-code" style="color:#ffaa00;">${escapeFtHtml(data.destination?.iata || data.destination?.icao || '—')}</div>
                             <div class="ft-apt-name">${escapeFtHtml(data.destination?.city || '')}${data.destination?.countryIso ? ', ' + escapeFtHtml(data.destination.countryIso) : ''}<br>${escapeFtHtml(data.destination?.name || '')}</div>
+                            ${arrTimeMs ? `<div style="margin-top:6px; font-family:'Orbitron'; font-size:13px; color:#ffaa00;">${formatFlightTime(arrTimeMs, data.destination?.timezone)}${data.destination?.tzAbbr ? ' <span style="font-size:10px; color:#7ab8cc;">' + escapeFtHtml(data.destination.tzAbbr) + '</span>' : ''}</div>` : ''}
+                            ${arrTimeMs ? `<div style="font-size:10px; color:#6ca6bc; letter-spacing:0.6px;">${arrLabel}${times.scheduledArrival && times.estimatedArrival ? ' (Sched ' + formatFlightTime(times.scheduledArrival, data.destination?.timezone) + ')' : ''}</div>` : ''}
+                            ${destMeta.length ? `<div style="margin-top:3px; font-size:11px; color:#9ec8d8;">${destMeta.join(' &bull; ')}</div>` : ''}
                         </div>
                     </div>
                     ${data.metrics ? `
@@ -6705,7 +6742,13 @@
             }
 
             if (live?.lat != null && live?.lon != null) {
-                if (origin?.lat != null && origin?.lon != null) {
+                if (Array.isArray(data.trail) && data.trail.length >= 2) {
+                    L.polyline(data.trail, {
+                        color: '#00ffaa',
+                        weight: 3,
+                        opacity: 0.92
+                    }).addTo(ftLayerGroup);
+                } else if (origin?.lat != null && origin?.lon != null) {
                     const flownPts = greatCirclePoints(origin.lat, origin.lon, live.lat, live.lon, 32);
                     L.polyline(flownPts, {
                         color: '#00ffaa',
